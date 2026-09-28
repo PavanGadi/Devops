@@ -1,0 +1,566 @@
+kubectl run svctest --rm -i --restart=Never --image=busybox \
+  --command -- wget -qO- http://shop 
+          # -> Used to create a busybox pod and run wget against the service inside the cluster, prints whatever the Service returns, and            
+          #    then --rm removes the pod
+---
+# Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-tuned
+  labels:
+    app: web-tuned
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web-tuned
+  template:
+    metadata:
+      labels:
+        app: web-tuned
+    spec:
+      containers:
+        - name: web
+          image: nginx:alpine
+          ports:
+            - containerPort: 80
+          startupProbe:
+            httpGet:
+              path: /
+              port: 80
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            exec:
+              command:
+                - cat
+                - /etc/nginx/nginx.conf
+            tcpSocket:
+              port: 80  
+# Based on the app we can use different probes to check the health of the application. 
+# For example, we can use an HTTP GET request to check if the application is responding, 
+# or we can use an exec command to check if a specific file exists or if a specific process is running. 
+# A non-HTTP service on a port (database, cache, queue)? Use tcpSocket.
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+
+
+---
+# Service
+# Every cluster runs a small built-in DNS server. When you create a Service, 
+# Kubernetes automatically registers a DNS name for it. From inside the cluster, 
+# any pod can reach the shop Service just by using the name
+ kubectl run svctest --rm -i --restart=Never --image=busybox \
+ --command -- wget -qO- http://shop 
+# the above command is used to create a busybox pod and run wget against the service inside the cluster, prints whatever the Service returns, and then --rm removes the pod
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+spec:
+  selector:
+    app: shop            # pick pods carrying the label app=shop
+  ports:
+    - port: 80           # the Service listens on 80
+      targetPort: 80
+  type: LoadBalancer    # and forwards to port 80 on each 
+
+# Node Port Service
+kubectl expose deployment web-lab --type=NodePort --port=80 --name=web-np
+
+kubectl config view --minify -o jsonpath='{..namespace}'
+
+---
+# CofigMap
+kubectl create configmap app-settings --from-literal=APP_COLOR=blue --from-literal=APP_MODE=prod
+
+kubectl create configmap app-config --from-file=/root/app.properties
+
+  --from-literal=APP_COLOR=blue
+      key   = APP_COLOR
+      value = blue                     (you typed both parts)
+
+  --from-file=/root/app.properties
+      key   = app.properties           (the file's name)
+      value = <the entire file>        (its full contents)
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cm-env-demo
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["sh", "-c", "sleep 3600"]
+      env:
+       - name: APP_COLOR
+         valueFrom:
+           configMapKeyRef:
+             name: app-config
+             key: APP_COLOR
+---
+# Secret
+# kubectl create secret generic db-user-pass --from-literal=username=admin --from-literal=password=1f2d1e2e67df
+
+# kubectl get secret app-secret -o jsonpath='{.data.token}'
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cm-env-demo
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["sh", "-c", "sleep 3600"]
+      env:
+       - name: APP_COLOR
+         valueFrom:
+           secretKeyRef:
+             name: app-config
+             key: APP_COLOR
+---
+# using envFrom to load all keys from a ConfigMap or Secret as environment variables
+apiVersion: v1
+kind: Pod
+metadata:
+  name: envfrom-demo
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["sh", "-c", "sleep 3600"]
+      envFrom:
+       - configMapRef:
+           name: bulk-config
+---
+# using volumes to mount a ConfigMap or Secret as files in a Pod
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cm-file-demo
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["sh", "-c", "sleep 3600"]
+      volumeMounts:
+        - name: config-vol
+          mountPath: /etc/config
+  volumes:
+    - name: config-vol      # volume name, this is referenced in the volumeMounts section above
+      configMap:
+        name: file-config   # Here config map name is file-config, which will be mounted as files in /etc/config
+
+---
+# Empty Dir Volume
+apiVersion: v1
+kind: Pod
+metadata:
+  name: scratch-pod
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - name: cache
+          mountPath: /data
+  volumes:
+    - name: cache
+      emptyDir: {}
+---
+# Persistent Volume Claim
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Mi
+---
+# To Bind the PVC to a Pod, you can use the following configuration:
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pvc-pod
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - name: store
+          mountPath: /data
+  volumes:
+    - name: store
+      persistentVolumeClaim:
+        claimName: data-pvc
+---
+# Init Container
+# Here the init container setup writes a file into a shared emptyDir volume, then exits. 
+# Once it has finished, the app container starts with that file already waiting for it in /work.
+
+# The order is strict: init containers run to completion before any app containers start. 
+# If an init container fails, Kubernetes will restart the Pod 
+# repeatedly until the init container succeeds.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+spec:
+  initContainers:
+    - name: setup
+      image: busybox
+      command: ["sh", "-c", "echo ready > /work/status.txt"]
+      volumeMounts:
+        - name: shared
+          mountPath: /work
+  containers:
+    - name: app
+      image: busybox
+      command: ["sh", "-c", "sleep 3600"]
+      volumeMounts:
+        - name: shared
+          mountPath: /work
+  volumes:
+    - name: shared
+      emptyDir: {}
+---
+# Sidecar Container
+# The sidecar container runs alongside the main application container in the same Pod.
+
+spec:
+  containers:
+    - name: app
+      image: nginx:alpine
+    - name: sidecar
+      image: busybox
+      command: ["sh", "-c", "while true; do echo tick; sleep 10; done"]
+---
+# Sidecar using shared volume
+spec:
+  containers:
+    - name: writer
+      image: busybox
+      command: ["sh", "-c", "echo hello > /data/message.txt; sleep 3600"]
+      volumeMounts:
+        - name: shared
+          mountPath: /data
+    - name: reader
+      image: busybox
+      command: ["sh", "-c", "sleep 3600"]
+      volumeMounts:
+        - name: shared
+          mountPath: /data
+  volumes:
+    - name: shared
+      emptyDir: {}
+---
+# CronJob
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hello
+spec:
+  template:
+    spec:
+      containers:
+        - name: hello
+          image: busybox
+          command: ["sh", "-c", "echo hello from a job"]
+      restartPolicy: Never
+---
+# with completions and parallelism, you can control how many pods run in parallel and 
+# how many successful completions are needed before the job is considered complete.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch
+spec:
+  completions: 3
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: busybox
+          command: ["sh", "-c", "echo doing one unit of work"]
+      restartPolicy: Never
+---
+# CronJob
+# The CronJob has a schedule. Inside it, the jobTemplate is a Job - the same kind of Job you already built. 
+# Inside that, the template is the Pod the Job runs. 
+# It is nesting you have seen before, just one layer deeper, 
+# because a CronJob makes Jobs and a Job makes Pods.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: report
+spec:
+  schedule: "*/5 * * * *"  #every 5 minutes
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: report
+              image: busybox
+              command: ["sh", "-c", "date"]
+          restartPolicy: Never
+---
+# DaemonSet
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent  # Name of the DaemonSet
+spec:
+  selector:
+    matchLabels:
+      app: node-agent # Label selector to match the pods created by this DaemonSet
+  template:
+    metadata:
+      labels:
+        app: node-agent # Labels for the pods created by this DaemonSet
+    spec:
+      containers:
+        - name: agent
+          image: busybox
+          command: ["sleep", "3600"]
+
+
+# StatefulSet
+1.StatefulSets are used for applications that require stable, unique network identifiers, 
+  persistent storage, and ordered deployment and scaling. 
+2.They are often used for stateful applications like databases.
+3.StatefulSets use a headless Service. A headless Service is a Service with one field set:
+4.Setting clusterIP to None tells Kubernetes do not give this Service a virtual IP, and do not load-balance. 
+5.Instead, hand out a stable DNS name for each individual pod. 
+6.With a headless Service in place, every pod in the StatefulSet gets its own address you can rely on
+
+# kubectl get svc <name> -o jsonpath='{.spec.clusterIP}' - read a Service's cluster IP, which is None for a headless Service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  clusterIP: None  # This makes the Service headless
+  selector:
+    app: web
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: web
+spec:
+  serviceName: "web"  # This is the name of the headless Service
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:alpine
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: www
+              mountPath: /usr/share/nginx/html
+  volumeclaimtemplates:
+      - metadata:
+          name: www
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 1Gi
+
+
+# Node Selector
+1. It works in two halves you put a label on the nodes you care about, then you tell the pod to only run on nodes carrying that label.
+2. You can label a node with kubectl label nodes <node-name> disktype=ssd, then use a nodeSelector in your pod spec to only run on nodes with that label.
+3. The nodeSelector is a simple key-value map. The pod will only be scheduled onto a node that has each of the indicated key-value pairs as labels.
+
+# kubectl label node kind-worker disktype=ssd.
+# kubectl get nodes --show-labels
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db
+spec:
+  nodeSelector:
+    disktype: ssd
+  containers:
+    - name: db
+      image: nginx:alpine
+
+# Node Affinity
+1. Node affinity comes in two flavours, and the difference is the whole point:
+required - a hard rule. If no node matches, the pod stays Pending, exactly like nodeSelector. The long field name is requiredDuringSchedulingIgnoredDuringExecution.
+preferred - a soft wish. The scheduler tries to honour it, but if no node matches it places the pod somewhere else anyway rather than leaving it Pending. The field name is preferredDuringSchedulingIgnoredDuringExecution.
+
+2.the matchExpressions line as a sentence the node's disktype label must be In the list of values [ssd]. 
+The operator is what buys you the extra power - besides In, you can use NotIn to keep a pod off certain nodes, or Exists to match any node that simply has the label regardless of its value. 
+That is more than nodeSelector, which can only test for an exact key=value.
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db
+spec:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: disktype
+                operator: In
+                values:
+                  - ssd
+
+# Taints and Tolerations
+1. Taints and tolerations work together to ensure that pods are not scheduled onto inappropriate nodes.
+2. Taints are applied to nodes and allow a node to repel a set of pods. 
+3. Tolerations are applied to pods and allow (but do not require) the pods to schedule onto nodes with matching taints.
+4. One thing to be clear about a toleration only permits a pod to land on a tainted node - it does not send it there. 
+The pod could still be scheduled onto an untainted node instead. If you want to both allow and require a specific node, you pair a toleration with a nodeSelector or node affinity.
+
+# kubectl taint node kind-worker2 dedicated=logging:NoSchedule.
+# kubectl taint node kind-worker2 dedicated-
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: logger
+spec:
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: logging
+      effect: NoSchedule
+  containers:
+    - name: logger
+      image: nginx:alpine
+
+
+# Ingress
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: app1
+  template:
+    metadata:
+      labels:
+        app: app1
+    spec:
+      containers:
+        - name: app1
+          image: hashicorp/http-echo:latest
+          args:
+            - "-text=app1"
+          ports:
+            - containerPort: 5678
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app1
+spec:
+  selector:
+    app: app1
+  ports:
+    - port: 80
+      targetPort: 5678
+
+
+# Ingress Object
+# Path-based routing is a common use case for Ingress. 
+1.In this example, we have two applications, app1 and app2, running in the same cluster. 
+2. We want to route traffic to these applications based on the URL path. 
+3. Requests to /app1 should go to app1, and requests to /app2 should go to app2.
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: apps
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /app1
+            pathType: Prefix
+            backend:
+              service:
+                name: app1
+                port:
+                  number: 80   # We need to use the Service port, not the container port, because Ingress talks to the Service, not directly to the Pod.
+          - path: /app2
+            pathType: Prefix
+            backend:
+              service:
+                name: app2
+                port:
+                  number: 80
+
+# Host based routing is another common use case for Ingress.
+1. In this example, we have two applications, app1 and app2, running in the same cluster.
+2. We want to route traffic to these applications based on the host header in the HTTP request
+3. Requests to app1.example.com should go to app1, and requests to app2.example.com should go to app2.
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sites
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: app1.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app1
+                port:
+                  number: 80
+    - host: app2.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app2
+                port:
+                  number: 80
+
