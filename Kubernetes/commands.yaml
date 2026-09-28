@@ -81,17 +81,17 @@ kubectl config view --minify -o jsonpath='{..namespace}'
 
 ---
 # CofigMap
-kubectl create configmap app-settings --from-literal=APP_COLOR=blue --from-literal=APP_MODE=prod
+# kubectl create configmap app-settings --from-literal=APP_COLOR=blue --from-literal=APP_MODE=prod
 
-kubectl create configmap app-config --from-file=/root/app.properties
+# kubectl create configmap app-config --from-file=/root/app.properties
 
-  --from-literal=APP_COLOR=blue
-      key   = APP_COLOR
-      value = blue                     (you typed both parts)
+  # --from-literal=APP_COLOR=blue
+  #     key   = APP_COLOR
+  #     value = blue                     (you typed both parts)
 
-  --from-file=/root/app.properties
-      key   = app.properties           (the file's name)
-      value = <the entire file>        (its full contents)
+  # --from-file=/root/app.properties
+  #     key   = app.properties           (the file's name)
+  #     value = <the entire file>        (its full contents)
 
 apiVersion: v1
 kind: Pod
@@ -131,6 +131,9 @@ spec:
              key: APP_COLOR
 ---
 # using envFrom to load all keys from a ConfigMap or Secret as environment variables
+# A ConfigMap named orders-config with keys APP_GREETING=hello and APP_TIER=prod
+
+# A Secret named orders-secret with a key API_TOKEN (any value)
 apiVersion: v1
 kind: Pod
 metadata:
@@ -142,7 +145,9 @@ spec:
       command: ["sh", "-c", "sleep 3600"]
       envFrom:
        - configMapRef:
-           name: bulk-config
+           name: orders-config
+       - secretRef:
+           name: orders-secret
 ---
 # using volumes to mount a ConfigMap or Secret as files in a Pod
 apiVersion: v1
@@ -563,4 +568,51 @@ spec:
                 name: app2
                 port:
                   number: 80
+
+# Example deployment using ConfigMap and Secret,resources, probes, and environment variables
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  labels:
+    app: orders
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: orders
+  template:
+    metadata:
+      labels:
+        app: orders
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          envFrom:
+           - configMapRef:
+               name: orders-config
+          env:
+           - name: API_TOKEN
+             valueFrom:
+               secretKeyRef:
+                 name: orders-secret
+                 key: API_TOKEN     
+          livenessProbe:
+             httpGet:
+               path: /
+               port: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80 
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi" 
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+
 
