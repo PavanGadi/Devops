@@ -73,8 +73,8 @@ spec:
     app: shop            # pick pods carrying the label app=shop
   ports:
     - port: 80           # the Service listens on 80
-      targetPort: 80
-  type: LoadBalancer    # and forwards to port 80 on each 
+      targetPort: 80     # the Service forwards traffic to port 80 on the pods
+  type: LoadBalancer  
 
 # Node Port Service
 kubectl expose deployment web-lab --type=NodePort --port=80 --name=web-np
