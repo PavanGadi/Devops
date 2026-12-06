@@ -58,8 +58,10 @@ spec:
 # Every cluster runs a small built-in DNS server. When you create a Service, 
 # Kubernetes automatically registers a DNS name for it. From inside the cluster, 
 # any pod can reach the shop Service just by using the name
- kubectl run svctest --rm -i --restart=Never --image=busybox \
- --command -- wget -qO- http://shop 
+
+#  kubectl run svctest --rm -i --restart=Never --image=busybox \
+#  --command -- wget -qO- http://shop 
+
 # the above command is used to create a busybox pod and run wget against the service inside the cluster, prints whatever the Service returns, and then --rm removes the pod
 
 apiVersion: v1
