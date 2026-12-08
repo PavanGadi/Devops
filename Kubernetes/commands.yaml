@@ -59,10 +59,21 @@ spec:
 # Kubernetes automatically registers a DNS name for it. From inside the cluster, 
 # any pod can reach the shop Service just by using the name
 
-#  kubectl run svctest --rm -i --restart=Never --image=busybox \
-#  --command -- wget -qO- http://shop 
+command: kubectl run svctest --rm -i --restart=Never --image=busybox \
+  --command -- wget -qO- http://shop 
 
-# the above command is used to create a busybox pod and run wget against the service inside the cluster, prints whatever the Service returns, and then --rm removes the pod
+#  The above command is used to create a busybox pod and run wget against the service inside the cluster 
+#  prints whatever the Service returns, and then --rm removes the pod
+
+#The short name shop works when the caller is in the same namespace as the Service. 
+#The full, always-correct form of the name is - 
+
+Command: shop.default.svc.cluster.local
+
+Read it right to left: 
+cluster.local is the cluster's DNS root, svc says this is a Service, default is the namespace the Service lives in, and shop is the Service name. 
+A pod in a different namespace uses this longer form (or at least shop.default) to be explicit about where the Service lives. 
+Within the same namespace, the short shop is enough because Kubernetes fills in the rest.
 
 apiVersion: v1
 kind: Service
@@ -81,6 +92,15 @@ kubectl expose deployment web-lab --type=NodePort --port=80 --name=web-np
 
 kubectl config view --minify -o jsonpath='{..namespace}'
 
+A NodePort does everything a ClusterIP does - it still gives your pods one steady internal address - and then it does one more thing: it opens the same port number on every node of the cluster. 
+Any traffic that arrives at a node's IP on that port is forwarded inward to your pods.
+
+# Three ports, do not mix them up
+A NodePort Service actually names three ports, and it helps to keep them straight:
+
+targetPort - the port your container listens on (80 for nginx).
+port - the port the Service itself answers on inside the cluster.
+nodePort - the port opened on every node for the outside world.
 ---
 # CofigMap
 # kubectl create configmap app-settings --from-literal=APP_COLOR=blue --from-literal=APP_MODE=prod
@@ -105,10 +125,10 @@ spec:
       image: busybox
       command: ["sh", "-c", "sleep 3600"]
       env:
-       - name: APP_COLOR
+       - name: APP_COLOR        # The name of the environment variable inside the container, We can name it anything we want, but it is common to use the same name as the key in the ConfigMap or Secret.
          valueFrom:
            configMapKeyRef:
-             name: app-config
+             name: app-config   # The name of the ConfigMap we want to pull the value from
              key: APP_COLOR
 ---
 # Secret
@@ -126,7 +146,7 @@ spec:
       image: busybox
       command: ["sh", "-c", "sleep 3600"]
       env:
-       - name: APP_COLOR
+       - name: APP_COLOR        # The name of the environment variable inside the container, We can name it anything we want, but it is common to use the same name as the key in the ConfigMap or Secret.
          valueFrom:
            secretKeyRef:
              name: app-config

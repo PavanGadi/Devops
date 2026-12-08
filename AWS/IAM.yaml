@@ -1,0 +1,128 @@
+aws <service> <operation> --flag value
+
+# For example, aws iam get-account-summary calls the iam service and asks for the 
+# operation get-account-summary. Flags add details, like --region us-east-1 to 
+# send the request to a specific region.
+aws iam get-account-summary --region us-east-1 --output=table
+
+# This command retrieves the account ID of the current AWS user or role.
+aws sts get-caller-identity --query Account --output text
+
+# This command retrieves the account ID, user ID, and ARN of the current AWS user or role in a table format.
+aws sts get-caller-identity --output=table
+
+# Creating a user, creating a group, and connecting the two
+
+aws iam create-user --user-name escbash-lab-ci-bot \
+  --permissions-boundary arn:aws:iam::<account-id>:policy/EscbashCreatedPrincipalBoundary
+
+aws iam create-group --group-name escbash-lab-ops
+
+aws iam add-user-to-group --group-name escbash-lab-ops --user-name escbash-lab-ci-bot
+
+#  commands to list users and groups
+
+aws iam get-user --user-name escbash-lab-ci-bot
+aws iam get-group --group-name escbash-lab-ops
+aws iam list-groups-for-user --user-name escbash-lab-ci-bot
+
+# Reading the ARN - Amazon Resource Number - of a user, group, or role. The ARN is a unique identifier for AWS resources.
+
+arn:aws:iam::111122223333:user/escbash-lab-dev
+ |   |   |  |      |       |
+ |   |   |  |      |       resource type and name
+ |   |   |  |      account id
+ |   |   |  region (empty for IAM, which is global)
+ |   |   service
+ |   partition (aws, unless you are in China or GovCloud)
+ fixed prefix
+
+# Instance Profiles and Roles
+
+1. aws iam instance profiles used IMDS to get the role attached to its instance. 
+   The role is attached to the instance profile, which is attached to the EC2 instance. 
+   The role has a trust policy that allows the EC2 service to assume the role.
+
+2. But it causes the pod to assume the role of the instance profile, which is not what we want. 
+   We want the pod to assume the role of the service account.
+
+3. To Eliminate that we have IRSA - IAM Roles for Service Accounts. 
+   The pod can assume the role of the service account, which is attached to the pod. 
+   The service account has a trust policy that allows the pod to assume the role.
+
+# Simulate a custom policy
+# The below command simulates the custom policy defined in /root/s3-read-policy.json for the actions 
+# s3:GetObject and s3:PutObject on the resource arn:aws:s3:::escbash-lab-reports/report.txt. 
+# The output is saved in /root/s3-read-sim.json.
+
+aws iam simulate-custom-policy \
+  --policy-input-list "$(jq -c '[tojson]' /root/s3-read-policy.json)" \
+  --action-names s3:GetObject s3:PutObject \
+  --resource-arns arn:aws:s3:::escbash-lab-reports/report.txt \
+  --output json > /root/s3-read-sim.json
+
+# Create a custom policy 
+
+aws iam create-policy --policy-name escbash-lab-queue-read \
+  --policy-document file://queue-read.json
+
+aws iam attach-group-policy --group-name escbash-lab-ops \
+  --policy-arn arn:aws:iam::<account-id>:policy/escbash-lab-queue-read
+
+# Reading back the policies
+
+aws iam list-attached-group-policies --group-name escbash-lab-ops
+aws iam get-policy --policy-arn <policy-arn>
+aws iam get-policy-version --policy-arn <policy-arn> --version-id v1
+
+# Creating policy and attaching it to a role
+
+# Policy document in JSON format:
+cat > /root/challenge/readonly-policy.json <<'JSON'
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AuditReadOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::escbash-lab-audit",
+        "arn:aws:s3:::escbash-lab-audit/*"
+      ]
+    }
+  ]
+}
+JSON
+
+aws iam simulate-custom-policy \
+  --policy-input-list "$(jq -c '[tojson]' /root/challenge/readonly-policy.json)" \
+  --action-names s3:GetObject s3:DeleteObject \
+  --resource-arns arn:aws:s3:::escbash-lab-audit/report.txt \  # This is the resource we want to test the policy against
+  --output json > /root/challenge/policy-sim.json
+
+# Creating a policy, group, and user for auditing purposes
+
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+aws iam create-policy --policy-name escbash-lab-readonly-policy \
+  --policy-document file:///root/challenge/readonly-policy.json
+aws iam create-group --group-name escbash-lab-readonly
+aws iam create-user --user-name escbash-lab-auditor \
+  --permissions-boundary "arn:aws:iam::${ACCOUNT_ID}:policy/EscbashCreatedPrincipalBoundary"
+aws iam attach-group-policy --group-name escbash-lab-readonly \
+  --policy-arn "arn:aws:iam::${ACCOUNT_ID}:policy/escbash-lab-readonly-policy"
+aws iam add-user-to-group --group-name escbash-lab-readonly --user-name escbash-lab-auditor
+
+# Reading back the policies and membership of the user and group
+
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+aws iam list-groups-for-user --user-name escbash-lab-auditor \
+  --output json > /root/challenge/membership.json
+aws iam list-attached-group-policies --group-name escbash-lab-readonly \
+  --output json > /root/challenge/group-policies.json
+VERSION=$(aws iam get-policy \
+  --policy-arn "arn:aws:iam::${ACCOUNT_ID}:policy/escbash-lab-readonly-policy" \
+  --query Policy.DefaultVersionId --output text)
+aws iam get-policy-version \
+  --policy-arn "arn:aws:iam::${ACCOUNT_ID}:policy/escbash-lab-readonly-policy" \
+  --version-id "$VERSION" --output json > /root/challenge/policy-version.json
